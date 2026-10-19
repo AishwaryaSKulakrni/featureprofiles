@@ -27,6 +27,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
@@ -254,6 +255,9 @@ func (f *cliFixture) handleExec(c ssh.Channel, req *ssh.Request) {
 		return
 	}
 	req.Reply(true, nil)
+	if execMsg.Command == "hang" {
+		return
+	}
 	output := fmt.Sprintf("exec command: %s\n", execMsg.Command)
 	c.Write([]byte(output))
 	c.Stderr().Write([]byte("exec stderr\n"))
@@ -284,5 +288,23 @@ func TestCLI(t *testing.T) {
 	want := []string{"exec command: xyzzy", "exec stderr", ""}
 	if diff := cmp.Diff(want, got, cmpSortStrings); diff != "" {
 		t.Errorf("Command output -want, +got:\n%s", diff)
+	}
+}
+
+func TestCLICommandContextTimeout(t *testing.T) {
+	f := &cliFixture{}
+	if err := f.start(t); err != nil {
+		t.Fatalf("Could not start cliFixture: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := f.cli.RunCommand(ctx, "hang")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RunCommand() got error %v, want %v", err, context.DeadlineExceeded)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("RunCommand() returned after %v, want no more than 1s", elapsed)
 	}
 }
